@@ -15,6 +15,13 @@ type ClientArgs = {
   password: string;
   clientVersion?: string;
   connectionIdentifier?: string | ((connections: Datum[]) => string);
+  /**
+   * Accept pending terms of use (`tou`) / privacy policy (`pp`) steps during login.
+   * LibreLinkUp periodically asks the account holder to re-accept these documents and the official app
+   * does not always show the prompt. Only enable this after the account holder has agreed to Abbott's
+   * updated terms of use and privacy policy. Defaults to `false`.
+   */
+  acceptTerms?: boolean;
 };
 
 type ReadRawResponse = {
@@ -32,13 +39,20 @@ const urlMap = {
   login: '/llu/auth/login',
   connections: '/llu/connections',
   countries: '/llu/config/country?country=DE',
+  continueStep: (stepType: string) => `/auth/continue/${stepType}`,
 };
+
+// Login steps that can be accepted with `acceptTerms: true`.
+const ACCEPTABLE_STEPS = ['tou', 'pp'];
+// Upper bound on accepted steps in a single login (e.g. terms of use followed by privacy policy).
+const MAX_ACCEPT_STEPS = 4;
 
 export const LibreLinkUpClient = ({
   username,
   password,
   clientVersion,
   connectionIdentifier,
+  acceptTerms = false,
 }: ClientArgs) => {
   let jwtToken: string | null = null;
   let accountId: string | null = null;
@@ -71,7 +85,7 @@ export const LibreLinkUpClient = ({
     { synchronous: true }
   );
 
-  const login = async (): Promise<LoginResponse> => {
+  const login = async (acceptedSteps = 0): Promise<LoginResponse> => {
     const loginResponse = await instance.post<
       LoginResponse | LoginRedirectResponse
     >(urlMap.login, {
@@ -86,10 +100,32 @@ export const LibreLinkUpClient = ({
     }
 
     if (loginResponse.data.status === 4) {
+      const stepData = loginResponse.data.data as StepData;
+      const stepType = stepData.step?.type;
+      const stepToken = stepData.authTicket?.token;
+
+      if (
+        acceptTerms &&
+        ACCEPTABLE_STEPS.includes(stepType) &&
+        stepToken &&
+        acceptedSteps < MAX_ACCEPT_STEPS
+      ) {
+        // The previous session (if any) is no longer valid; the step token is used instead.
+        jwtToken = null;
+        accountId = null;
+        await instance.post(urlMap.continueStep(stepType), undefined, {
+          headers: { authorization: `Bearer ${stepToken}` },
+        });
+        return login(acceptedSteps + 1);
+      }
+
+      const hint = ACCEPTABLE_STEPS.includes(stepType)
+        ? ' The LibreLinkUp app may not show this step. Once the account holder has agreed to the updated document, set `acceptTerms: true` to accept it and continue.'
+        : ' Please login via app and perform required steps and try again.';
       throw new Error(
         `Additional action required for your account: ${
-          (loginResponse.data.data as StepData).step?.componentName || 'unknown'
-        }. Please login via app and perform required steps and try again.`
+          stepData.step?.componentName || 'unknown'
+        }${stepType ? ` (${stepType})` : ''}.${hint}`
       );
     }
 
@@ -112,7 +148,7 @@ export const LibreLinkUpClient = ({
       }
 
       instance.defaults.baseURL = regionDefinition.lslApi;
-      return login();
+      return login(acceptedSteps);
     }
     jwtToken = (loginResponse.data as LoginResponse).data.authTicket.token;
     accountId = (loginResponse.data as LoginResponse).data.user.id;
