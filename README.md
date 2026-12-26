@@ -98,6 +98,22 @@ memory: LibreCgmData[]
 history: LibreCgmData[]
 ```
 
+### Terms of use and privacy policy
+
+LibreLinkUp periodically asks account holders to re-accept Abbott's terms of use or privacy policy. The login then
+fails with `Additional action required for your account: AcceptDocument (tou)` (or `(pp)`). The official LibreLinkUp
+app does not always show this prompt, so the account can stay blocked for third-party clients.
+
+Once the account holder has agreed to the updated documents, enable `acceptTerms` to accept the pending step and
+continue logging in:
+
+```javascript
+const {read} = LibreLinkUpClient({username: 'myLibreLinkUpEmailAddress', password: 'pAssw0rd!', acceptTerms: true});
+```
+
+`acceptTerms` defaults to `false`, so nothing is accepted on the user's behalf unless you opt in. Email verification
+and other steps are never skipped.
+
 
 
 ## Contributing
